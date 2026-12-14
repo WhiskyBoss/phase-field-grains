@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>相場晶粒成長 Phase-Field Grain Growth</title>
+<style>
+:root{--bg:#0d1117;--panel:#161c26;--panel2:#1c2534;--ink:#e8edf5;--mut:#94a3b8;--acc:#f59e0b;--acc2:#38bdf8;--line:#2a3648;--good:#34d399}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:radial-gradient(1000px 500px at 80% -10%,#24314a,var(--bg));color:var(--ink)}
+header{padding:22px 18px 8px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(24px,4.5vw,40px)}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.06em;margin-top:4px}
+.sub{color:var(--mut);line-height:1.65;max-width:880px}.badge{display:inline-block;background:#3a2a08;color:#fcd34d;border:1px solid #92600a;border-radius:99px;padding:2px 10px;font-size:12px;margin-right:6px}
+main{max-width:1180px;margin:auto;padding:12px 18px 30px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:16px}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+canvas{width:100%;height:auto;display:block;border-radius:12px;background:#0a0e14;border:1px solid var(--line);image-rendering:pixelated}
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}button{background:#24314a;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer;font-size:14px}button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:#1a1205;font-weight:700;border-color:var(--acc)}button.on{background:var(--acc2);color:#06202e;font-weight:700}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:9px;border-radius:9px;background:#0f1622;color:var(--ink);border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}.stat{background:#0f1622;border:1px solid var(--line);border-radius:11px;padding:10px}.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:20px;font-weight:750;font-variant-numeric:tabular-nums}
+.legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:12px;color:var(--mut)}.sw{width:13px;height:13px;border-radius:3px;display:inline-block;vertical-align:-2px;margin-right:4px}
+.eq{font-family:ui-monospace,Menlo,monospace;background:#0a0f18;border:1px solid var(--line);border-radius:10px;padding:11px;font-size:12.5px;line-height:1.8;overflow-x:auto;white-space:pre}
+.note{color:var(--mut);font-size:13px;line-height:1.7}h2{font-size:17px;margin:4px 0 8px}
+footer{max-width:1180px;margin:auto;padding:0 18px 34px;color:var(--mut);font-size:12.5px;line-height:1.7}
+</style>
+</head>
+<body>
+<header>
+<h1>相場晶粒成長<span class="en">PHASE-FIELD GRAIN GROWTH · MULTI-ORDER-PARAMETER ALLEN–CAHN</span></h1>
+<p class="sub"><span class="badge">示意／教學模型</span>每個晶粒取向以一個序參數 η<sub>i</sub> 表示，晶界是 η 平滑過渡的擴散界面。Allen–Cahn 方程使晶界朝曲率中心遷移（曲率驅動），小晶粒被吞併、三叉交點（triple junction）隨之移動，平均晶粒尺寸隨時間粗化。</p>
+</header>
+<main>
+<section class="card">
+<canvas id="cv" width="640" height="640" aria-label="晶粒組織模擬畫布"></canvas>
+<div class="btnrow">
+<button id="playBtn" class="primary">▶ 開始演化</button>
+<button id="stepBtn">單步 ×20</button>
+<button id="resetBtn">↺ 重新播種</button>
+</div>
+<div class="btnrow" role="group" aria-label="初始組織">
+<button data-preset="voronoi" class="preset on">Voronoi 多晶</button>
+<button data-preset="circle" class="preset">圓形晶粒收縮</button>
+<button data-preset="stripes" class="preset">條紋晶粒</button>
+</div>
+<div class="legend" id="legend"></div>
+<p class="note">顏色 = 主導序參數（取向類別）；深色帶 = 晶界（max η &lt; 0.85）。注意三個以上晶粒相遇處的三叉交點，以及小晶粒消失、晶界變直的粗化過程。</p>
+</section>
+<aside class="card">
+<h2>控制參數</h2>
+<label>晶粒種子數 <b id="seedsV"></b></label><input id="seeds" type="range" min="6" max="90" step="1" value="38">
+<label>序參數數量 Q（取向類別）<b id="qV"></b></label><input id="q" type="range" min="3" max="10" step="1" value="7">
+<label>遷移率 L（mobility）<b id="mobV"></b></label><input id="mob" type="range" min="0.2" max="3" step="0.1" value="1">
+<label>梯度能係數 κ（晶界寬度／能）<b id="kapV"></b></label><input id="kap" type="range" min="0.4" max="2.4" step="0.1" value="1">
+<label>序參數耦合 γ（抑制重疊）<b id="gamV"></b></label><input id="gam" type="range" min="0" max="3" step="0.1" value="1.5">
+<label>每幀步數 <b id="spfV"></b></label><input id="spf" type="range" min="1" max="60" step="1" value="25">
+<div class="stats">
+<div class="stat"><div class="k">模擬步數</div><div class="v" id="sStep">0</div></div>
+<div class="stat"><div class="k">晶粒數（連通域）</div><div class="v" id="sGrains">–</div></div>
+<div class="stat"><div class="k">平均晶粒面積（格）</div><div class="v" id="sArea">–</div></div>
+<div class="stat"><div class="k">平均等效半徑（格）</div><div class="v" id="sRad">–</div></div>
+<div class="stat"><div class="k">晶界分率</div><div class="v" id="sBnd">–</div></div>
+<div class="stat"><div class="k">三叉交點（估計）</div><div class="v" id="sTri">–</div></div>
+<div class="stat"><div class="k">總自由能（任意單位）</div><div class="v" id="sEnergy">–</div></div>
+<div class="stat"><div class="k">最大／最小晶粒面積</div><div class="v" id="sMaxMin">–</div></div>
+</div>
+<h2 style="margin-top:18px">模型方程</h2>
+<div class="eq">F = ∫ [ Σᵢ κ/2·|∇ηᵢ|² + W·f₀ ] dA
+f₀ = Σᵢ(−ηᵢ²/2 + ηᵢ⁴/4) + γ·Σᵢ&lt;ⱼ ηᵢ²ηⱼ² + 1/4
+∂ηᵢ/∂t = −L·δF/δηᵢ
+       = L[ κ∇²ηᵢ − W(−ηᵢ + ηᵢ³
+            + 2γ·ηᵢ·Σⱼ≠ᵢ ηⱼ²) ]   （Moelans 模型）
+晶界速度 v ∝ L·κ·(曲率)；⟨R⟩² ∝ t（正常晶粒成長）</div>
+<p class="note">數值法：64×64 週期邊界網格、五點 Laplacian、顯式 Euler（dt 自動受 κ 與 L 限制以保穩定）。同取向類別的相鄰晶粒會合併——這正是多序參數模型需 Q 足夠大的原因。</p>
+</aside>
+</main>
+<footer>免責聲明：本頁為非營利教育用途之示意／教學模型，參數為任意單位、未對任何真實合金校準，不可作為材料設計或製程決策依據。晶界能假設等向性，未含溶質拖曳、析出釘扎、織構與彈性能。</footer>
+<script>
+"use strict";
+/* ---------- pure core logic (testable) ---------- */
+function mulberry32(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+// Moelans multi-order potential: f0 = Σ(-ηᵢ²/2 + ηᵢ⁴/4) + γ·Σᵢ<ⱼ ηᵢ²ηⱼ² + 1/4
+// (single order η=1 is the minimum; all-zero is unstable, unlike a per-order double well)
+function localDeriv(eta,sumSqOthers,gamma){return -eta+eta*eta*eta+2*gamma*eta*sumSqOthers;}
+function localPotential(eta){return -0.5*eta*eta+0.25*eta*eta*eta*eta;}
+function laplacianAt(f,N,x,y){ // periodic 5-point, dx=1
+  var xm=(x-1+N)%N,xp=(x+1)%N,ym=(y-1+N)%N,yp=(y+1)%N;
+  return f[y*N+xm]+f[y*N+xp]+f[ym*N+x]+f[yp*N+x]-4*f[y*N+x];}
+function makeState(N,Q){return{N:N,Q:Q,eta:new Float32Array(Q*N*N),step:0};}
+function setCell(st,x,y,order){for(var i=0;i<st.Q;i++)st.eta[i*st.N*st.N+y*st.N+x]=(i===order?1:0);}
+function initVoronoi(N,Q,nSeeds,seed){
+  var st=makeState(N,Q),rng=mulberry32(seed==null?12345:seed),sx=[],sy=[],so=[],i,x,y;
+  for(i=0;i<nSeeds;i++){sx.push(rng()*N);sy.push(rng()*N);so.push(Math.floor(rng()*Q)%Q);}
+  for(y=0;y<N;y++)for(x=0;x<N;x++){var best=1e18,bi=0;
+    for(i=0;i<nSeeds;i++){var dx=Math.abs(x-sx[i]);dx=Math.min(dx,N-dx);var dy=Math.abs(y-sy[i]);dy=Math.min(dy,N-dy);var d=dx*dx+dy*dy;if(d<best){best=d;bi=i;}}
+    setCell(st,x,y,so[bi]);}
+  return st;}
+function initCircle(N,Q,radius){
+  var st=makeState(N,Q),c=N/2,x,y;
+  for(y=0;y<N;y++)for(x=0;x<N;x++){var dx=x-c,dy=y-c;
+    // smooth tanh-like profile across the boundary
+    var d=Math.sqrt(dx*dx+dy*dy)-radius,inside=0.5*(1-Math.tanh(d/1.2));
+    st.eta[y*N+x]=inside;if(Q>1)st.eta[N*N+y*N+x]=1-inside;}
+  return st;}
+function initStripes(N,Q,nStripes){
+  var st=makeState(N,Q),x,y,w=N/nStripes;
+  for(y=0;y<N;y++)for(x=0;x<N;x++){var s=Math.floor(x/w)%nStripes;setCell(st,x,y,s%Q);}
+  return st;}
+function stableDt(p){return Math.min(0.1,0.16/Math.max(0.05,p.L*(p.kappa+0.35*(p.W||1))));}
+function stepState(st,p,steps){
+  var N=st.N,Q=st.Q,NN=N*N,dt=p.dt||stableDt(p),W=p.W==null?1:p.W;
+  var next=new Float32Array(st.eta.length),s,x,y,i,j;
+  for(s=0;s<(steps||1);s++){
+    for(y=0;y<N;y++)for(x=0;x<N;x++){var idx=y*N+x,sumSq=0;
+      for(i=0;i<Q;i++){var e=st.eta[i*NN+idx];sumSq+=e*e;}
+      for(i=0;i<Q;i++){var eta=st.eta[i*NN+idx];
+        var lap=laplacianAt(st.eta.subarray(i*NN,(i+1)*NN),N,x,y);
+        var dEta=p.L*(p.kappa*lap-W*localDeriv(eta,sumSq-eta*eta,p.gamma));
+        var v=eta+dt*dEta;next[i*NN+idx]=v<-0.2?-0.2:(v>1.2?1.2:v);}}
+    st.eta.set(next);st.step++;}
+  return st;}
+function dominantMap(st){var N=st.N,NN=N*N,out=new Int16Array(NN),mx=new Float32Array(NN),idx,i;
+  for(idx=0;idx<NN;idx++){var b=-1e9,bi=0;for(i=0;i<st.Q;i++){var e=st.eta[i*NN+idx];if(e>b){b=e;bi=i;}}out[idx]=bi;mx[idx]=b;}
+  return{order:out,max:mx};}
+function grainStats(st){ // connected components of dominant order, periodic
+  var N=st.N,dm=dominantMap(st),dom=dm.order,seen=new Uint8Array(N*N),areas=[],idx;
+  for(idx=0;idx<N*N;idx++){if(seen[idx])continue;var ord=dom[idx],area=0,stack=[idx];seen[idx]=1;
+    while(stack.length){var c=stack.pop();area++;var cx=c%N,cy=(c/N)|0;
+      var nb=[cy*N+(cx+1)%N,cy*N+(cx-1+N)%N,((cy+1)%N)*N+cx,((cy-1+N)%N)*N+cx];
+      for(var k=0;k<4;k++){var m=nb[k];if(!seen[m]&&dom[m]===ord){seen[m]=1;stack.push(m);}}}
+    areas.push(area);}
+  areas.sort(function(a,b){return b-a;});
+  var mean=areas.length?N*N/areas.length:0,bnd=0;
+  for(idx=0;idx<N*N;idx++)if(dm.max[idx]<0.85)bnd++;
+  return{grainCount:areas.length,areas:areas,meanArea:mean,meanRadius:Math.sqrt(mean/Math.PI),
+    maxArea:areas[0]||0,minArea:areas[areas.length-1]||0,boundaryFraction:bnd/(N*N)};}
+function countTripleJunctions(st){ // cells whose 3x3 dominant neighbourhood has >=3 orders; cluster by /4 heuristic
+  var N=st.N,dom=dominantMap(st).order,count=0,x,y,dx,dy;
+  for(y=0;y<N;y++)for(x=0;x<N;x++){var set={};
+    for(dy=-1;dy<=1;dy++)for(dx=-1;dx<=1;dx++)set[dom[((y+dy+N)%N)*N+((x+dx+N)%N)]]=1;
+    if(Object.keys(set).length>=3)count++;}
+  return count;}
+function totalEnergy(st,p){var N=st.N,Q=st.Q,NN=N*N,W=p.W==null?1:p.W,E=0,x,y,i,j,idx;
+  for(y=0;y<N;y++)for(x=0;x<N;x++){idx=y*N+x;
+    for(i=0;i<Q;i++){var e=st.eta[i*NN+idx];
+      var gx=st.eta[i*NN+y*N+(x+1)%N]-e,gy=st.eta[i*NN+((y+1)%N)*N+x]-e;
+      E+=0.5*p.kappa*(gx*gx+gy*gy)+W*localPotential(e);
+      for(j=i+1;j<Q;j++){var f=st.eta[j*NN+idx];E+=W*p.gamma*e*e*f*f;}}E+=W*0.25;}
+  return E;}
+function areaOfOrder(st,order){var dm=dominantMap(st),n=0;for(var i=0;i<dm.order.length;i++)if(dm.order[i]===order)n++;return n;}
+
+/* ---------- UI ---------- */
+var N=64,PALETTE=[[245,158,11],[56,189,248],[52,211,153],[244,114,182],[167,139,250],[251,113,133],[163,230,53],[45,212,191],[250,204,21],[148,163,184]];
+var state=null,playing=false,preset="voronoi",seedCounter=7;
+function $(id){return document.getElementById(id);}
+function params(){return{L:parseFloat($("mob").value),kappa:parseFloat($("kap").value),gamma:parseFloat($("gam").value),W:1};}
+function reset(){
+  var Q=parseInt($("q").value,10);
+  if(preset==="circle")state=initCircle(N,Math.max(2,Q),N*0.30);
+  else if(preset==="stripes")state=initStripes(N,Q,6);
+  else state=initVoronoi(N,Q,parseInt($("seeds").value,10),12345+seedCounter*997);
+  draw();updateStats();buildLegend();}
+function buildLegend(){var Q=state?state.Q:7,h="";for(var i=0;i<Q;i++){var c=PALETTE[i%PALETTE.length];
+  h+='<span><span class="sw" style="background:rgb('+c[0]+','+c[1]+','+c[2]+')"></span>η'+(i+1)+'</span>';}$("legend").innerHTML=h;}
+function draw(){
+  var cv=$("cv");if(!cv||!state)return;var ctx=null;
+  try{ctx=cv.getContext?cv.getContext("2d"):null;}catch(e){ctx=null;}
+  if(!ctx)return;
+  var cell=cv.width/N,NN=N*N,x,y,i;
+  for(y=0;y<N;y++)for(x=0;x<N;x++){var idx=y*N+x,r=0,g=0,b=0,tot=0,mx=0;
+    for(i=0;i<state.Q;i++){var e=Math.max(0,state.eta[i*NN+idx]);var c=PALETTE[i%PALETTE.length];
+      r+=e*c[0];g+=e*c[1];b+=e*c[2];tot+=e;if(e>mx)mx=e;}
+    if(tot>0){r/=tot;g/=tot;b/=tot;}
+    var dark=mx<0.85?0.35+0.65*mx:1; // darken boundaries
+    ctx.fillStyle="rgb("+Math.round(r*dark)+","+Math.round(g*dark)+","+Math.round(b*dark)+")";
+    ctx.fillRect(x*cell,y*cell,cell+1,cell+1);}}
+function updateStats(){if(!state)return;var gs=grainStats(state);
+  $("sStep").textContent=state.step;$("sGrains").textContent=gs.grainCount;
+  $("sArea").textContent=gs.meanArea.toFixed(1);$("sRad").textContent=gs.meanRadius.toFixed(2);
+  $("sBnd").textContent=(100*gs.boundaryFraction).toFixed(1)+"%";
+  $("sTri").textContent=countTripleJunctions(state);
+  $("sEnergy").textContent=totalEnergy(state,params()).toFixed(0);
+  $("sMaxMin").textContent=gs.maxArea+" / "+gs.minArea;}
+function syncLabels(){$("seedsV").textContent=$("seeds").value;$("qV").textContent=$("q").value;
+  $("mobV").textContent=parseFloat($("mob").value).toFixed(1);$("kapV").textContent=parseFloat($("kap").value).toFixed(1);
+  $("gamV").textContent=parseFloat($("gam").value).toFixed(1);$("spfV").textContent=$("spf").value;}
+function frame(){if(!playing)return;
+  stepState(state,params(),parseInt($("spf").value,10));draw();updateStats();
+  if(typeof requestAnimationFrame==="function")requestAnimationFrame(frame);}
+function init(){
+  syncLabels();reset();
+  ["seeds","q","mob","kap","gam","spf"].forEach(function(id){$(id).addEventListener("input",function(){syncLabels();
+    if(id==="seeds"||id==="q")reset();});});
+  $("playBtn").addEventListener("click",function(){playing=!playing;
+    this.textContent=playing?"⏸ 暫停":"▶ 開始演化";if(playing)frame();});
+  $("stepBtn").addEventListener("click",function(){stepState(state,params(),20);draw();updateStats();});
+  $("resetBtn").addEventListener("click",function(){seedCounter++;reset();});
+  var btns=document.querySelectorAll(".preset");
+  btns.forEach(function(b){b.addEventListener("click",function(){
+    btns.forEach(function(o){o.classList.remove("on");});b.classList.add("on");
+    preset=b.getAttribute("data-preset");seedCounter++;reset();});});
+}
+if(typeof document!=="undefined"&&document.getElementById("cv"))init();
+window.__app={mulberry32:mulberry32,localPotential:localPotential,localDeriv:localDeriv,laplacianAt:laplacianAt,
+  makeState:makeState,initVoronoi:initVoronoi,initCircle:initCircle,initStripes:initStripes,stepState:stepState,
+  dominantMap:dominantMap,grainStats:grainStats,countTripleJunctions:countTripleJunctions,totalEnergy:totalEnergy,
+  areaOfOrder:areaOfOrder,stableDt:stableDt,getState:function(){return state;},params:params};
+</script>
+</body>
+</html>
